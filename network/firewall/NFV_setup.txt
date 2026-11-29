@@ -1,0 +1,8 @@
+
+
+run this for the NFV integration in the root of the file directory
+
+./network/router/setup_routing.sh               # team's firewall first
+./network/firewall/ratelimit_rules.sh           # rate limit ON
+./security/tests/ratelimit_test.sh              # expect ~10-15 of 40 allowed
+./network/firewall/ratelimit_rules.sh off       # baseline for experiment 1
