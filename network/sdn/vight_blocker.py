@@ -2,7 +2,23 @@
 
 The Controller adds/removes high-priority DROP rules for blocked IPs
 Block list is managed at runtime over a small REST API (port 8080)
-
+HOW TO RUN (on the Ubuntu host that runs the Docker lab)
+--------------------------------------------------------
+    source ~/ryu-env/bin/activate
+    ryu-manager --ofp-tcp-listen-port 6653 \
+                --wsapi-host 127.0.0.1 --wsapi-port 8080 vight_blocker.py
+ 
+    6653 = the OpenFlow port the OVS bridge (br-sdn) connects to.
+    --wsapi-host 127.0.0.1 keeps the REST API reachable only from this
+    machine (it has no authentication).
+ 
+REST API
+--------
+    GET    /blocklist           -> show currently blocked IPs
+    PUT    /block/172.25.10.4   -> block that source IP on every switch
+    DELETE /block/172.25.10.4   -> unblock it
+ 
+    Example:  curl -X PUT http://127.0.0.1:8080/block/172.25.10.4
 
 """
 import ipaddress
