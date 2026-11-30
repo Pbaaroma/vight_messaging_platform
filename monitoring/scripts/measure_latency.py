@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 
+
+import os
+import socket
+import subprocess
+from urllib.request import ProxyHandler
 import asyncio
 import csv
 import getpass
@@ -22,8 +27,25 @@ from urllib.request import (
 from websockets.asyncio.client import connect
 
 
-BASE_URL = "https://localhost:8443"
-WS_URL = "wss://localhost:8443/ws"
+# Select the network testing mode.
+print("\nVIGHT NETWORK TEST MODE")
+print("1. Original HTTPS/WSS network")
+print("2. SDN/NFV internal network")
+
+MODE = input("Select mode (1 or 2): ").strip()
+
+if MODE == "1":
+    BASE_URL = "https://localhost:8443"
+    WS_URL = "wss://localhost:8443/ws"
+    NETWORK_MODE = "original"
+
+elif MODE == "2":
+    BASE_URL = "http://172.25.20.2:8000"
+    WS_URL = "ws://172.25.20.2:8000/ws"
+    NETWORK_MODE = "sdn_nfv"
+
+else:
+    raise SystemExit("Invalid network mode")
 
 TEST_COUNT = 10
 TIMEOUT = 10
@@ -32,11 +54,39 @@ TIMEOUT = 10
 # Never disable certificate verification for production testing.
 SSL_CONTEXT = ssl._create_unverified_context()
 
+def in_namespace(container, function, *args):
+    # Preserve the original network mode.
+    if MODE == "1":
+        return function(*args)
+
+    # Retrieve the container's current process ID.
+    pid = int(subprocess.check_output(
+        ["docker", "inspect", "-f", "{{.State.Pid}}", container],
+        text=True
+    ).strip())
+
+    if pid <= 0:
+        raise RuntimeError(f"{container} is not running")
+
+    # Switch to the container's network namespace.
+    with open("/proc/thread-self/ns/net", "rb") as original:
+        with open(f"/proc/{pid}/ns/net", "rb") as target:
+            os.setns(target.fileno(), os.CLONE_NEWNET)
+
+            try:
+                return function(*args)
+            finally:
+                # Restore the original network namespace.
+                os.setns(original.fileno(), os.CLONE_NEWNET)
+
+
+
 
 def login(email, password):
     cookies = CookieJar()
 
     opener = build_opener(
+        ProxyHandler({}),
         HTTPCookieProcessor(cookies),
         HTTPSHandler(context=SSL_CONTEXT),
     )
@@ -84,12 +134,22 @@ async def measure():
     print("\nAuthenticating clients...")
 
     user_a, cookie_a = await asyncio.to_thread(
-        login, email_a, password_a
+        in_namespace,
+        "vight-client-test",
+        login,
+        email_a,
+        password_a,
     )
 
     user_b, cookie_b = await asyncio.to_thread(
-        login, email_b, password_b
+        in_namespace,
+        "vight-client-b",
+        login,
+        email_b,
+        password_b,
     )
+
+
 
     if user_a == user_b:
         raise RuntimeError("Use two different VIGHT accounts")
@@ -100,12 +160,14 @@ async def measure():
         connect(
             WS_URL,
             additional_headers={"Cookie": f"vight_session={cookie_a}"},
-            ssl=SSL_CONTEXT,
+            ssl=SSL_CONTEXT if MODE == "1" else None,
+            **create_client_socket("vight-client-test"),
         ) as socket_a,
         connect(
             WS_URL,
             additional_headers={"Cookie": f"vight_session={cookie_b}"},
-            ssl=SSL_CONTEXT,
+            ssl=SSL_CONTEXT if MODE == "1" else None,
+             **create_client_socket("vight-client-b"),
         ) as socket_b,
     ):
         print("[PASS] Both WebSocket connections established")
@@ -207,6 +269,30 @@ async def measure():
 
     print(f"\nResults saved: {output}")
 
+
+def create_client_socket(container):
+    if MODE == "1":
+        return {}
+
+    client_socket = in_namespace(
+        container,
+        socket.create_connection,
+        ("172.25.20.2", 8000),
+        TIMEOUT
+    )
+
+    print(
+        f"[NETWORK] {container}: "
+        f"{client_socket.getsockname()[0]} "
+        f"-> 172.25.20.2:8000"
+    )
+
+    client_socket.setblocking(False)
+
+    return {
+        "sock": client_socket,
+        "proxy": None
+    }
 
 if __name__ == "__main__":
     try:

@@ -1,0 +1,10 @@
+
+
+Need to run this for the SDN integration in the root of file directory
+
+sudo apt install openvswitch-switch          # provides ovs-vsctl and ovs-docker
+./automation/deploy.sh                       # existing script, run this first
+sudo ./network/sdn/setup_sdn.sh
+source ~/ryu-env/bin/activate
+ryu-manager --ofp-tcp-listen-port 6653 --wsapi-host 127.0.0.1 --wsapi-port 8080 network/sdn/vight_blocker.py
+./security/tests/block_test.sh               # in another terminal
