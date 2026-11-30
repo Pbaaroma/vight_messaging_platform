@@ -762,4 +762,284 @@ VIGHT brought those concepts together in one practical project.
 
 The latest verified system health check passed, and the networking, security, monitoring, and performance-testing changes were committed and pushed to the `main` branch.
 
+---
+
+## 19. SDN/NFV Integration
+
+### 19.1 Extension Overview
+
+The final extension introduces Software-Defined Networking (SDN)
+and Network Function Virtualization (NFV) into the existing VIGHT
+messaging platform without rebuilding the original application.
+
+The React frontend, Rust backend, MongoDB database, Nginx reverse
+proxy, authentication system, and WebSocket communication remain
+part of the original implementation.
+
+### 19.2 Updated Network Architecture
+
+```text
+                 Ryu SDN Controller
+                  OpenFlow 1.3
+                       |
+                       v
+Client A -------- Open vSwitch -------- Client B
+172.25.10.3          br-sdn             172.25.10.4
+                       |
+                       v
+                Virtual Router
+                172.25.10.2
+                NFV Firewall
+                Rate Limiting
+                       |
+                       v
+                 API Network
+                172.25.20.0/24
+                       |
+                       v
+                Rust API Server
+                172.25.20.2:8000
+                       |
+                       v
+                 Database Network
+                 172.25.30.0/24
+                       |
+                       v
+                    MongoDB
+                172.25.30.2
+```
+
+The original HTTPS frontend remains available through Nginx.
+The SDN experiment uses a separate routed HTTP/WebSocket path
+to demonstrate application traffic through Open vSwitch and
+the virtualized firewall.
+
+### 19.3 SDN Implementation
+
+Open vSwitch provides the programmable forwarding infrastructure,
+while Ryu manages forwarding policies through OpenFlow 1.3.
+
+Implemented capabilities include:
+
+- Dynamic IPv4 source-based traffic blocking.
+- REST-based controller communication.
+- Selective client access control.
+- Dynamic removal of blocking rules.
+- OpenFlow flow-table inspection.
+- Forwarding through the SDN-controlled network.
+
+Blocking Client B prevented its backend connection while Client A
+remained operational. Removing the blocking rule restored access.
+
+### 19.4 NFV Implementation
+
+The existing Docker-based virtual router was extended with
+a virtualized rate-limiting network function using iptables.
+
+The policy limits new TCP connections to the Rust API:
+
+- Rate: 5 connections per second.
+- Burst allowance: 10 connections.
+- Classification: Per source IP address.
+- Destination: 172.25.20.2:8000.
+
+During the initial 40-connection burst experiment, 10 connections
+succeeded and 30 were rejected.
+
+A subsequent experiment allowed 9 connections and rejected 31.
+
+Client A remained operational during both experiments while
+Client B generated excessive connections.
+
+### 19.5 Experimental Results
+
+| Metric | Original VIGHT | SDN/NFV Enabled |
+|---|---:|---:|
+| Average ping RTT | 0.167 ms | 0.192 ms |
+| Ping packet loss | 0% | 0% |
+| Average TCP connection time | 0.268 ms | 0.481 ms |
+| Average HTTP response time | 0.585 ms | 1.024 ms |
+| Average message delivery latency | 5.963 ms | 4.170 ms |
+| Successful message deliveries | 10/10 | 10/10 |
+
+The measured application latency was approximately 30.07% lower
+during the SDN/NFV experiment.
+
+However, the original and extended message tests use different
+communication paths, including differences in TLS and reverse-proxy
+processing. Therefore, the improvement cannot be attributed
+exclusively to SDN or NFV.
+
+The HTTP response-time experiment measured unauthenticated API
+responses, while the message delivery experiment used authenticated
+WebSocket sessions.
+
+The ping experiment measured connectivity between the client
+and its router rather than the complete application path.
+
+### 19.6 Security and Recovery Results
+
+| Experiment | Result |
+|---|---|
+| Dynamic client blocking | Passed |
+| Dynamic client unblocking | Passed |
+| NFV connection rate limiting | Passed |
+| Initial excessive connections rejected | 30 out of 40 |
+| Initial rejection rate | 75% |
+| Repeat experiment connections rejected | 31 out of 40 |
+| Repeat experiment rejection rate | 77.5% |
+| Unaffected client connectivity | Passed |
+| Simulated client container failure | Recovered |
+| Recovery script execution time | 8.325 seconds |
+| SDN-aware deployment | Passed |
+| TCP packet capture | Passed |
+| Controller-switch connectivity | Verified |
+
+Packet capture confirmed TCP connection initiation, server
+acknowledgment, and connection termination traffic across
+interfaces associated with the SDN infrastructure.
+
+The capture recorded 12 packet observations with zero kernel
+capture drops. Some packets appeared on multiple interfaces.
+
+### 19.7 Implementation Files
+
+| File | Purpose |
+|---|---|
+| network/sdn/setup_sdn.sh | Configure Open vSwitch and client interfaces |
+| network/sdn/teardown_sdn.sh | Restore original network topology |
+| network/sdn/vight_blocker.py | Ryu controller and dynamic blocking |
+| network/sdn/Dockerfile.ryu | Containerized Ryu controller |
+| network/firewall/ratelimit_rules.sh | Virtualized rate-limiting policy |
+| security/tests/block_test.sh | Validate SDN blocking and unblocking |
+| security/tests/ratelimit_test.sh | Validate NFV enforcement |
+| monitoring/scripts/measure_latency.py | Original and SDN message latency testing |
+| automation/deploy.sh | SDN-aware network deployment |
+| automation/recovery.sh | SDN-aware failure recovery |
+
+### 19.8 Reproducing the SDN/NFV Extension
+
+The following instructions assume that the original VIGHT
+containers are already configured and running on a Linux host
+with Docker, Open vSwitch, and ovs-docker installed.
+
+Build the Ryu controller image:
+
+```bash
+docker build -f network/sdn/Dockerfile.ryu -t vight-ryu:1.0 .
+```
+
+Create the controller container only if it does not already exist:
+
+```bash
+docker run -d --name vight-ryu --network host vight-ryu:1.0
+```
+
+If the existing controller container is stopped, start it:
+
+```bash
+docker start vight-ryu
+```
+
+Configure the SDN infrastructure and deploy the network policies:
+
+```bash
+sudo ./network/sdn/setup_sdn.sh
+sudo ./automation/deploy.sh
+```
+
+Verify the controller and forwarding infrastructure:
+
+```bash
+sudo ovs-vsctl show
+sudo ovs-ofctl -O OpenFlow13 dump-flows br-sdn
+curl http://127.0.0.1:8080/blocklist
+```
+
+Run the security experiments:
+
+```bash
+./security/tests/block_test.sh
+./security/tests/ratelimit_test.sh
+```
+
+Run the application latency experiment using two existing test
+accounts:
+
+```bash
+sudo python3 monitoring/scripts/measure_latency.py
+```
+
+Select the original or SDN/NFV testing mode when prompted.
+
+The latency script requires Python 3.12 or later with a compatible
+websockets dependency available to the executing interpreter.
+
+Execute the recovery procedure:
+
+```bash
+sudo ./automation/recovery.sh
+```
+
+### 19.9 Automated Deployment and Recovery
+
+The existing deployment and recovery scripts were extended to
+detect the presence of the SDN bridge and preserve the correct
+network topology.
+
+The recovery procedure restores stopped containers, repairs
+missing SDN interfaces, restores routing and firewall policies
+when required, and reapplies NFV rate limiting.
+
+A simulated Client A container failure was successfully recovered
+with a recovery script execution time of approximately 8.325 seconds.
+
+The deployment procedure also preserves existing Open vSwitch
+attachments instead of reconnecting SDN clients to the original
+Docker client network.
+
+### 19.10 Challenges and Solutions
+
+Several challenges were encountered during the integration:
+
+- Compatibility issues between Ryu and Python dependencies.
+- IP address conflicts between Docker and Open vSwitch.
+- Missing SDN interfaces following container restarts.
+- Firewall rules being reset during network deployment.
+- Ensuring that latency measurements used the actual SDN path.
+
+These challenges were addressed through containerized controller
+deployment, conditional network configuration, stale-interface
+recovery, NFV policy restoration, and network namespace-based
+application testing.
+
+### 19.11 Current Limitations
+
+- The SDN/NFV extension was tested in a controlled local environment.
+- A completely fresh installation has not been validated.
+- Deployment mode detection depends on the existing SDN bridge.
+- Recovery was tested against a client container failure.
+- SDN-specific recovery was manually initiated during testing.
+- Controller blocking policies are maintained in memory.
+- Internal SDN test traffic does not use TLS.
+- Performance measurements are based on small experimental samples.
+- The Ryu container uses legacy software dependencies.
+- Deployment and recovery enable NFV rate limiting by default.
+- Additional testing is required before production deployment.
+
+### 19.12 Final Extension Status
+
+The SDN/NFV extension successfully demonstrates programmable
+forwarding, virtualized network security functions, authenticated
+message delivery, network performance measurement, selective
+traffic control, and automated recovery.
+
+The original VIGHT application remains operational while the
+extended infrastructure provides additional network control
+and security capabilities.
+
+This extension demonstrates how SDN and NFV can be integrated
+into an existing application without replacing its core
+architecture or functionality.
+
 Further work is required before production deployment.

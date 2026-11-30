@@ -28,8 +28,8 @@ reconnect() {
     docker inspect -f '{{json .NetworkSettings.Networks}}' "$1" | grep -q "\"$DOCKER_CLIENT_NET\"" \
         || docker network connect --ip "$2" "$DOCKER_CLIENT_NET" "$1"
 }
-reconnect vight-router      172.25.10.3
-reconnect vight-client-test 172.25.10.2
+reconnect vight-router      172.25.10.2
+reconnect vight-client-test 172.25.10.3
  
 echo "SDN removed. Run ./automation/deploy.sh to restore routes and firewall rules."
  

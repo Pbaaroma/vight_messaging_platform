@@ -9,7 +9,7 @@ set -euo pipefail
 API_IP="172.25.20.2"
 API_PORT="8000"
 REST="http://127.0.0.1:8080"
-OK_CLIENT="vight-client-test"      # 172.25.10.2 - stays allowed
+OK_CLIENT="vight-client-test"      # 172.25.10.3 - stays allowed
 BLOCKED_CLIENT="vight-client-b"    # 172.25.10.4 - gets blocked
 BLOCKED_IP="172.25.10.4"
  

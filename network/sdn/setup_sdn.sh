@@ -23,11 +23,11 @@ DOCKER_CLIENT_NET="vight-client-net" # the Docker network we replace with OVS
 IFACE="ovs0"                         # name of the new NIC inside each container
  
 ROUTER="vight-router"
-ROUTER_IP="172.25.10.3/24"
-ROUTER_GW="172.25.10.3"              # clients use the router as default gateway
+ROUTER_IP="172.25.10.2/24"
+ROUTER_GW="172.25.10.2"              # clients use the router as default gateway
  
 CLIENT_A="vight-client-test"         # the team's existing test client
-CLIENT_A_IP="172.25.10.2/24"
+CLIENT_A_IP="172.25.10.3/24"
 CLIENT_B="vight-client-b"            # new second client (created below)
 CLIENT_B_IP="172.25.10.4/24"
  
@@ -69,10 +69,15 @@ attach_ovs() {
     local container="$1" ip="$2" gateway="${3:-}"
     local existing
     existing=$(ovs-vsctl --data=bare --no-heading --columns=name find interface external_ids:container_id="$container")
-    if [ -n "$existing" ]; then
+  if [ -n "$existing" ]; then
+    if docker exec "$container" ip link show "$IFACE" >/dev/null 2>&1; then
         echo "[OK] $container already attached to $BRIDGE"
         return
     fi
+
+    echo "[RECOVERY] Removing stale SDN port for $container"
+    ovs-docker del-port "$BRIDGE" "$IFACE" "$container" || true
+fi
     if [ -n "$gateway" ]; then
         ovs-docker add-port "$BRIDGE" "$IFACE" "$container" --ipaddress="$ip" --gateway="$gateway"
     else
@@ -101,5 +106,5 @@ attach_ovs "$CLIENT_B" "$CLIENT_B_IP" "$ROUTER_GW"
 echo ""
 echo "SDN switch ready. Start Ryu (vight_blocker.py) if it isn't running, then:"
 echo "  sudo ovs-vsctl show"
-echo "  docker exec $CLIENT_A ping -c 2 172.25.10.3"
+echo "  docker exec $CLIENT_A ping -c 2 172.25.10.2"
  
